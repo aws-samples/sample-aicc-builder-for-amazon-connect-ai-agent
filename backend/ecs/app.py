@@ -1897,6 +1897,7 @@ async def get_workspace_file(
 async def download_assets(
     session_id: str,
     asset_type: Optional[str] = Query(default=None, description="Filter by asset type; omit or 'all' for full package"),
+    iac_format: Optional[str] = Query(default=None, description="cloudformation (default), terraform or cdk"),
     _claims: dict = Depends(verify_token),
 ):
     """Package session assets directly from S3 (bypasses NFS cache) and return a presigned URL.
@@ -1907,6 +1908,16 @@ async def download_assets(
     from tools.asset_packager import package_assets_impl
 
     filter_value = None if not asset_type or asset_type.lower() == "all" else asset_type
+    from tools.iac_converter import normalize_iac_format, cached_files_for_download
+    fmt = normalize_iac_format(iac_format)
+    iac_result = None
+    if fmt != "cloudformation" and filter_value is None:
+        # The packager never calls the model: the conversion runs as a background
+        # job (POST /api/iac/{id}/convert) and the download uses its result.
+        iac_result, iac_error = cached_files_for_download(session_id, fmt)
+        if iac_error:
+            return JSONResponse(status_code=409, content={
+                "success": False, "error": iac_error, "problems": [], "iacNotReady": True})
     # Bind the session like the WebSocket loop does. The D9 gate reads the
     # OperationSpecs through the session ContextVar; unbound, it saw an empty
     # spec set and flagged every flow slot as "unknown OperationSpec field"
@@ -1925,6 +1936,8 @@ async def download_assets(
             session_id=session_id,
             asset_type_filter=filter_value,
             include_readme=filter_value is None,
+            iac_format=fmt,
+            iac_result=iac_result,
         )
     finally:
         _dl_sid.reset(_dl_token)
@@ -1947,6 +1960,70 @@ async def download_assets(
         "s3Key": result["s3_key"],
         "fileCount": result["file_count"],
     })
+
+
+# ========================================
+# Infrastructure-as-code format (Terraform / CDK) — background conversion
+# ========================================
+def _iac_response(session_id: str, status: dict) -> dict:
+    files = status.get("files") or {}
+    return {
+        "success": status.get("status") != "failed",
+        "status": status.get("status"),
+        "format": status.get("format"),
+        "mode": status.get("mode"),
+        "warnings": status.get("warnings") or [],
+        "error": status.get("error"),
+        "files": [{"path": p, "content": c} for p, c in sorted(files.items())],
+    }
+
+
+@app.post("/api/iac/{session_id}/convert")
+async def start_iac_conversion(
+    session_id: str,
+    format: str = Query(default="terraform", description="terraform or cdk"),
+    _claims: dict = Depends(verify_token),
+):
+    """Start (or join) converting the session's CloudFormation template to the
+    chosen format. Returns immediately; poll GET /api/iac/{id}/status."""
+    from tools.iac_converter import normalize_iac_format, start_conversion
+    from tools.session_context import current_session_id as _iac_sid, current_selected_model as _iac_model
+    fmt = normalize_iac_format(format)
+    if fmt == "cloudformation":
+        return JSONResponse(_iac_response(session_id, {"status": "ready", "format": fmt}))
+    # Use the session's own model choice for the conversion, like every agent.
+    _tok = _iac_sid.set(session_id)
+    _mtok = _iac_model.set(_get_selected_model(session_id) or None)
+    try:
+        status = await asyncio.to_thread(
+            start_conversion, session_id, fmt, _session_project_name_for_iac(session_id))
+    finally:
+        _iac_model.reset(_mtok)
+        _iac_sid.reset(_tok)
+    if status.get("status") == "no_template":
+        return JSONResponse(status_code=409, content={
+            "success": False, "status": "no_template",
+            "error": "No infrastructure template has been generated for this session yet."})
+    return JSONResponse(_iac_response(session_id, status))
+
+
+@app.get("/api/iac/{session_id}/status")
+async def iac_conversion_status(
+    session_id: str,
+    format: str = Query(default="terraform", description="terraform or cdk"),
+    _claims: dict = Depends(verify_token),
+):
+    from tools.iac_converter import normalize_iac_format, get_conversion
+    status = await asyncio.to_thread(get_conversion, session_id, normalize_iac_format(format))
+    return JSONResponse(_iac_response(session_id, status))
+
+
+def _session_project_name_for_iac(session_id: str) -> str:
+    try:
+        from tools.asset_packager import _session_project_name
+        return _session_project_name(session_id) or "aicc-poc"
+    except Exception:
+        return "aicc-poc"
 
 
 # ========================================

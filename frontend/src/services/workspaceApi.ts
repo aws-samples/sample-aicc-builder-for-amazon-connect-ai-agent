@@ -171,9 +171,13 @@ export type AssetDownloadResult =
 export async function fetchAssetDownloadUrl(
   sessionId: string,
   assetType?: string,
+  iacFormat?: string,
 ): Promise<AssetDownloadResult> {
   const base = getApiBase();
-  const qs = assetType && assetType !== "all" ? `?asset_type=${encodeURIComponent(assetType)}` : "";
+  const query = new URLSearchParams();
+  if (assetType && assetType !== "all") query.set("asset_type", assetType);
+  else if (iacFormat && iacFormat !== "cloudformation") query.set("iac_format", iacFormat);
+  const qs = query.toString() ? `?${query.toString()}` : "";
   const url = `${base}/api/assets/${encodeURIComponent(sessionId)}/download${qs}`;
   try {
     const headers = await getAuthHeaders();
@@ -198,4 +202,78 @@ export async function fetchAssetDownloadUrl(
     console.warn("[workspaceApi] asset download error:", e);
     return { ok: false, status: 0, error: e instanceof Error ? e.message : String(e), problems: [] };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Infrastructure-as-code format (Terraform / CDK): background conversion
+// ---------------------------------------------------------------------------
+
+export interface IacStatus {
+  ok: boolean;
+  status: "none" | "running" | "ready" | "failed" | "no_template" | "error";
+  format?: string;
+  /** "generated" = native code; "fallback" = deployable wrapper around the CloudFormation template */
+  mode?: "generated" | "fallback" | null;
+  warnings: string[];
+  error?: string | null;
+  files: Array<{ path: string; content: string }>;
+}
+
+async function iacRequest(method: "GET" | "POST", path: string): Promise<IacStatus> {
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${getApiBase()}${path}`, { method, headers });
+    const isJson = (res.headers.get("content-type") || "").includes("application/json");
+    const data = isJson ? await res.json().catch(() => null) : null;
+    if (!data) {
+      return { ok: false, status: "error", warnings: [], files: [], error: `HTTP ${res.status}` };
+    }
+    return {
+      ok: res.ok && data.success !== false,
+      status: data.status || "error",
+      format: data.format,
+      mode: data.mode,
+      warnings: Array.isArray(data.warnings) ? data.warnings.map(String) : [],
+      error: data.error || null,
+      files: Array.isArray(data.files) ? data.files : [],
+    };
+  } catch (e) {
+    return { ok: false, status: "error", warnings: [], files: [], error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export const startIacConversion = (sessionId: string, format: string) =>
+  iacRequest("POST", `/api/iac/${encodeURIComponent(sessionId)}/convert?format=${encodeURIComponent(format)}`);
+
+export const fetchIacStatus = (sessionId: string, format: string) =>
+  iacRequest("GET", `/api/iac/${encodeURIComponent(sessionId)}/status?format=${encodeURIComponent(format)}`);
+
+/**
+ * Start the conversion and wait until it finishes (or fails / times out).
+ * `onTick` receives every status so the UI can show progress.
+ */
+export async function ensureIacConversion(
+  sessionId: string,
+  format: string,
+  onTick?: (s: IacStatus) => void,
+  timeoutMs: number = 15 * 60 * 1000,
+): Promise<IacStatus> {
+  if (format === "cloudformation") return { ok: true, status: "ready", warnings: [], files: [] };
+  let status = await startIacConversion(sessionId, format);
+  onTick?.(status);
+  const deadline = Date.now() + timeoutMs;
+  let restarts = 0;
+  while (status.status === "running" || status.status === "none") {
+    if (Date.now() > deadline) return { ...status, ok: false, status: "error", error: "Timed out waiting for the conversion" };
+    await new Promise((r) => setTimeout(r, 4000));
+    status = await fetchIacStatus(sessionId, format);
+    // "none" after a start means another server task owns the job (or it was
+    // lost on a restart): start it again, a few times at most.
+    if (status.status === "none" && restarts < 3) {
+      restarts += 1;
+      status = await startIacConversion(sessionId, format);
+    }
+    onTick?.(status);
+  }
+  return status;
 }

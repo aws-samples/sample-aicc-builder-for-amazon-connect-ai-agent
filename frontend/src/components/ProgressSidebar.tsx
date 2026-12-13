@@ -45,7 +45,7 @@ import type { ProgressItem, ProgressSubStep, BuilderPhase } from '../types';
 import { PHASE_LABELS, PHASE_ORDER } from '../types';
 
 import { useWebSocket } from '../hooks/useWebSocket';
-import { fetchAssetDownloadUrl } from '../services/workspaceApi';
+import { fetchAssetDownloadUrl, ensureIacConversion } from '../services/workspaceApi';
 import { createZip, downloadBlob } from '../lib/zipUtils';
 
 const STEP_ICONS: Record<string, ReactNode> = {
@@ -180,6 +180,7 @@ export function ProgressSidebar() {
   const session = useBuilderStore(s => s.session);
   const language = useBuilderStore(s => s.language);
   const downloadUrl = useBuilderStore(s => s.downloadUrl);
+  const iacFormat = useBuilderStore(s => s.iacFormat);
   const downloadExpiresAt = useBuilderStore(s => s.downloadExpiresAt);
   const packageS3Key = useBuilderStore(s => s.packageS3Key);
   const setDownloadUrl = useBuilderStore(s => s.setDownloadUrl);
@@ -261,7 +262,19 @@ export function ProgressSidebar() {
     try {
       // Always fetch a fresh package from the backend (bypasses NFS cache and
       // any stale packageS3Key / downloadUrl cached on the client).
-      const result = await fetchAssetDownloadUrl(currentSessionId, 'all');
+      if (iacFormat !== 'cloudformation') {
+        // Terraform / CDK are derived from the finished template in a background job.
+        toast(ko ? 'IaC 코드를 생성하는 중입니다…' : `Converting the infrastructure to ${iacFormat === 'terraform' ? 'Terraform' : 'CDK'}… this can take a few minutes.`, 600000);
+        const conv = await ensureIacConversion(currentSessionId, iacFormat);
+        if (conv.status !== 'ready') {
+          setDownloadState('error');
+          toast(conv.error || (ko ? 'IaC 변환에 실패했습니다.' : 'The infrastructure conversion did not finish.'), 15000);
+          setIsDownloading(false);
+          return;
+        }
+        setDownloadToast(null);
+      }
+      const result = await fetchAssetDownloadUrl(currentSessionId, 'all', iacFormat);
       if (result.ok) {
         const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
         setDownloadUrl(result.downloadUrl, expiresAt, result.s3Key);

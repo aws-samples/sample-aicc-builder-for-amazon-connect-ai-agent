@@ -13,6 +13,7 @@ import type { Language } from '../types';
 import { LANGUAGES } from '../types';
 import { cn } from '../lib/utils';
 import { ModelSelector } from './ModelSelector';
+import { IacFormatSelector } from './IacFormatSelector';
 import { BrandLogo } from './BrandLogo';
 
 export function Header() {
@@ -123,6 +124,7 @@ export function Header() {
 
             {/* Model Selector */}
             <ModelSelector language={language} variant="header" />
+            <IacFormatSelector language={language} variant="header" />
 
             {/* Theme Toggle */}
             <button

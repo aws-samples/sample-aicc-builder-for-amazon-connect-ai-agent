@@ -31,6 +31,7 @@ import {
 import { RUNTIME_TARGETS, runtimeTargetForKey } from '../lib/runtimeTarget';
 import { sendRuntimeTarget } from '../hooks/useWebSocket';
 import { ModelSelector } from './ModelSelector';
+import { IacFormatSelector } from './IacFormatSelector';
 import { validateFile, MAX_FILES } from './ChatAttachmentButton';
 import { AttachmentPreview } from './AttachmentPreview';
 import { BrandLogo } from './BrandLogo';
@@ -518,6 +519,7 @@ export function ChatEmptyState({ language, onStart }: ChatEmptyStateProps) {
                 <Paperclip className="w-5 h-5" />
               </button>
               <ModelSelector language={language} variant="composer" />
+              <IacFormatSelector language={language} variant="composer" />
             </div>
             <button
               onClick={handleStart}
