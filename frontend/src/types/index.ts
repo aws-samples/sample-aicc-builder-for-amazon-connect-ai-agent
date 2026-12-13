@@ -4,6 +4,10 @@
 
 export type RuntimeTarget = 'classic' | 'acxd' | 'acxd_only';
 
+/** Format of the infrastructure code delivered in the bundle. */
+export type IacFormat = 'cloudformation' | 'terraform' | 'cdk';
+export const IAC_FORMATS: IacFormat[] = ['cloudformation', 'terraform', 'cdk'];
+
 export type AssetType =
   | 'lambda'
   | 'openapi'

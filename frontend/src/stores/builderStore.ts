@@ -12,6 +12,7 @@ import type {
   AssetPreview,
   BuilderPhase,
   RuntimeTarget,
+  IacFormat,
 } from '../types';
 import { PHASE_ORDER } from '../types';
 
@@ -150,6 +151,8 @@ interface BuilderState {
 
   // Selected Claude model (sent on every outbound WS message)
   selectedModel: string;
+  /** Infrastructure code format for the bundle (persisted preference). */
+  iacFormat: IacFormat;
   selectedEffort: string;
 
   // Start-screen mode + active generation scope
@@ -223,6 +226,7 @@ interface BuilderState {
   setInputHint: (hint: { placeholder: string; phase?: string } | null) => void;
   setLanguage: (language: Language) => void;
   setSelectedModel: (modelId: string) => void;
+  setIacFormat: (format: IacFormat) => void;
   setSelectedEffort: (effortId: string) => void;
   setStartMode: (mode: StartMode) => void;
   setRuntimeTarget: (target: RuntimeTarget) => void;
@@ -393,6 +397,15 @@ const getInitialLanguage = (): Language => {
   return 'ko-KR';
 };
 
+// Get the infrastructure-code format from localStorage (defaults to CloudFormation)
+const getInitialIacFormat = (): IacFormat => {
+  if (typeof window !== 'undefined') {
+    const stored = localStorage.getItem('iacFormat');
+    if (stored === 'cloudformation' || stored === 'terraform' || stored === 'cdk') return stored;
+  }
+  return 'cloudformation';
+};
+
 // Get initial selected model from localStorage (defaults to Opus 4.8)
 const getInitialModel = (): string => {
   if (typeof window !== 'undefined') {
@@ -438,6 +451,7 @@ export const useBuilderStore = create<BuilderState>((set) => ({
   workspaceRefreshTrigger: 0,
   language: getInitialLanguage(),
   selectedModel: getInitialModel(),
+  iacFormat: getInitialIacFormat(),
   selectedEffort: getInitialEffort(),
   startMode: 'full',
   runtimeTarget: 'classic',
@@ -894,6 +908,13 @@ export const useBuilderStore = create<BuilderState>((set) => ({
       localStorage.setItem('language', language);
     }
     return set({ language });
+  },
+
+  setIacFormat: (format) => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('iacFormat', format);
+    }
+    return set({ iacFormat: format });
   },
 
   setSelectedModel: (modelId) => {

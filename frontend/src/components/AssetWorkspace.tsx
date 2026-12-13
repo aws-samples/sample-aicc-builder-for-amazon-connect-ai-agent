@@ -12,6 +12,7 @@ import { useBuilderStore } from '../stores/builderStore';
 import { cn } from '../lib/utils';
 import { AssetPreviewBubble } from './AssetPreviewBubble';
 import { AcxdFlowDiagram } from './AcxdFlowDiagram';
+import { IacConvertedPanel } from './IacConvertedPanel';
 import { TAB_META, itemLabel, groupAssetTabs, tabLabel } from '../lib/assetTabs';
 import type { Language } from '../types';
 
@@ -179,6 +180,7 @@ export function AssetWorkspace({ language, onClose }: AssetWorkspaceProps) {
             ) : (
               <AssetPreviewBubble preview={active.preview} language={language} />
             )}
+            {active.tabId === 'cdk' && <IacConvertedPanel ready={!!active.preview.isComplete} />}
           </>
         ) : (
           <div className="flex flex-col items-center justify-center h-full text-center text-surface-400 dark:text-surface-500 gap-2 py-12">

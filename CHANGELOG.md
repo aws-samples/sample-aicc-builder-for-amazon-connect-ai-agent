@@ -5,6 +5,18 @@ what the generated bundle does, and what now works without a hand edit.
 
 ## [Unreleased]
 
+### Added
+
+- **Choose the infrastructure-as-code format: CloudFormation, Terraform or AWS CDK.** A new
+  selector (header and start screen) picks the format of the infrastructure in the bundle.
+  CloudFormation stays the validated source of truth and is always included, because
+  `deploy.sh` deploys it. Terraform and CDK (TypeScript) are derived from it in a background
+  job and added under `terraform/` or `cdk/`. Terraform uses the `aws` provider and the
+  `awscc` (Cloud Control) provider for resource types the `aws` provider has no resource
+  for. If the converted code fails the completeness checks, the bundle carries a deployable
+  wrapper (`aws_cloudformation_stack` / `CfnInclude`) and says so. The Infrastructure tab
+  previews the converted files; "Download all" waits for the conversion.
+
 ### Fixed
 
 - ACXD knowledge-base articles carry each FAQ document's whole answer. When an answer's
